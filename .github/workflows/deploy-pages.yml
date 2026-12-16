@@ -1,4 +1,4 @@
-name: Deploy InvoiceQuotePro to GitHub Pages
+name: Deploy Al-Fatora Al-Thakiya to GitHub Pages
 
 on:
   push:

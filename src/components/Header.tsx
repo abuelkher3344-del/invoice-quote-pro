@@ -1,29 +1,46 @@
 import {
+  Boxes,
   FilePlus2,
   FileSpreadsheet,
   FileText,
+  Lock,
   Moon,
+  PackageSearch,
+  RotateCcw,
+  Settings,
   Sparkles,
-  Store,
   Sun,
+  UserCheck,
+  Users,
 } from 'lucide-react';
-import { DEMO_BANNER_TEXT } from '../constants/defaults';
+import {
+  APP_NAME_AR,
+  DEMO_BANNER_TEXT,
+  ROLE_GROUP_LABELS,
+} from '../constants/defaults';
 import type {
   AppEdition,
-  DocumentType,
+  AppSection,
+  Employee,
+  PermissionsConfig,
   StoreIdentity,
   ThemeMode,
 } from '../types/invoice';
 import { isValidLogoDataUrl } from '../utils/imageLogo';
+import { canPerform } from '../utils/permissions';
 
 interface HeaderProps {
   edition: AppEdition;
   identity: StoreIdentity;
-  docType: DocumentType;
+  activeSection: AppSection;
   theme: ThemeMode;
-  onSwitchDocType: (next: DocumentType) => void;
+  employees: Employee[];
+  activeEmployee: Employee | undefined;
+  permissions: PermissionsConfig;
+  lowStockAlertCount: number;
+  onSelectSection: (section: AppSection) => void;
+  onSelectActiveEmployee: (employeeId: string) => void;
   onNewDocument: () => void;
-  onOpenIdentity: () => void;
   onToggleTheme: () => void;
   onFillDemoSample: () => void;
 }
@@ -31,17 +48,74 @@ interface HeaderProps {
 export function Header({
   edition,
   identity,
-  docType,
+  activeSection,
   theme,
-  onSwitchDocType,
+  employees,
+  activeEmployee,
+  permissions,
+  lowStockAlertCount,
+  onSelectSection,
+  onSelectActiveEmployee,
   onNewDocument,
-  onOpenIdentity,
   onToggleTheme,
   onFillDemoSample,
 }: HeaderProps) {
   const isDemo = edition === 'demo';
   const hasImageLogo =
     identity.logoType === 'image' && isValidLogoDataUrl(identity.logoImageDataUrl);
+
+  const canManageReturns = canPerform(permissions, activeEmployee, 'manageReturns');
+  const canManageCustomers = canPerform(permissions, activeEmployee, 'manageCustomers');
+  const canManageProducts = canPerform(permissions, activeEmployee, 'manageProducts');
+  const canManageInventory = canPerform(permissions, activeEmployee, 'manageInventory');
+  const canManageSettings = canPerform(permissions, activeEmployee, 'manageSettings');
+
+  const navItems: Array<{
+    id: AppSection;
+    label: string;
+    icon: typeof FileText;
+    badge?: number;
+    locked?: boolean;
+  }> = [
+    { id: 'invoices', label: 'الفواتير', icon: FileText },
+    { id: 'quotes', label: 'عروض السعر', icon: FileSpreadsheet },
+    {
+      id: 'returns',
+      label: 'المرتجعات',
+      icon: RotateCcw,
+      locked: !canManageReturns,
+    },
+    {
+      id: 'customers',
+      label: 'تكويد العملاء',
+      icon: Users,
+      locked: !canManageCustomers,
+    },
+    {
+      id: 'products',
+      label: 'تكويد المنتجات',
+      icon: PackageSearch,
+      locked: !canManageProducts,
+    },
+    {
+      id: 'inventory',
+      label: 'المخزون',
+      icon: Boxes,
+      badge: lowStockAlertCount > 0 ? lowStockAlertCount : undefined,
+      locked: !canManageInventory,
+    },
+    {
+      id: 'settings',
+      label: 'الإعدادات',
+      icon: Settings,
+      locked: !canManageSettings,
+    },
+  ];
+
+  const showNewDocBtn =
+    activeSection === 'invoices' ||
+    activeSection === 'quotes' ||
+    activeSection === 'returns';
 
   return (
     <>
@@ -57,7 +131,7 @@ export function Header({
               className="btn btn-secondary btn-sm"
               onClick={onFillDemoSample}
             >
-              تعبئة فاتورة تجريبية كاملة
+              استعادة البيانات التجريبية
             </button>
           </div>
         </div>
@@ -74,56 +148,51 @@ export function Header({
               )}
             </div>
             <div className="brand-titles">
-              <h1 className="brand-name">{identity.storeName}</h1>
+              <h1 className="brand-name">{APP_NAME_AR}</h1>
               <p className="brand-sub">
-                مولّد الفواتير وعروض الأسعار الاحترافي •{' '}
-                {isDemo ? 'نسخة معاينة للعميل' : 'الإصدار التجاري الكامل'}
+                {identity.storeName} •{' '}
+                {isDemo ? 'نسخة المعاينة' : 'النظام التجاري المتكامل'}
               </p>
             </div>
           </div>
 
-          <div className="doc-mode-switch" role="tablist" aria-label="نوع المستند">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={docType === 'invoice'}
-              className={`doc-mode-btn ${docType === 'invoice' ? 'active' : ''}`}
-              onClick={() => onSwitchDocType('invoice')}
-            >
-              <FileText size={16} />
-              <span>فاتورة مبيعات</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={docType === 'quote'}
-              className={`doc-mode-btn ${docType === 'quote' ? 'active' : ''}`}
-              onClick={() => onSwitchDocType('quote')}
-            >
-              <FileSpreadsheet size={16} />
-              <span>عرض سعر</span>
-            </button>
-          </div>
-
           <div className="header-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={onOpenIdentity}
-            >
-              <Store size={16} />
-              <span>هوية المتجر</span>
-            </button>
+            {/* Active Employee / Role Switcher */}
+            <div className="employee-switcher" title="الموظف النشط والصلاحيات">
+              <UserCheck size={15} />
+              <select
+                aria-label="الموظف النشط"
+                className="select select-compact"
+                value={activeEmployee?.id ?? ''}
+                onChange={(e) => onSelectActiveEmployee(e.target.value)}
+              >
+                {employees
+                  .filter((emp) => emp.active)
+                  .map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name} ({emp.jobTitle} — {ROLE_GROUP_LABELS[emp.roleGroup].label})
+                    </option>
+                  ))}
+              </select>
+            </div>
 
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={onNewDocument}
-              title="إنشاء مستند جديد نظيف"
-            >
-              <FilePlus2 size={16} />
-              <span>{docType === 'quote' ? 'عرض جديد' : 'فاتورة جديدة'}</span>
-            </button>
+            {showNewDocBtn && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={onNewDocument}
+                title="إنشاء مستند جديد نظيف"
+              >
+                <FilePlus2 size={16} />
+                <span>
+                  {activeSection === 'quotes'
+                    ? 'عرض جديد'
+                    : activeSection === 'returns'
+                      ? 'مرتجع جديد'
+                      : 'فاتورة جديدة'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -136,6 +205,33 @@ export function Header({
             </button>
           </div>
         </div>
+
+        {/* Main Navigation Bar */}
+        <nav className="app-nav-wrap" aria-label="الأقسام الرئيسية">
+          <div className="app-nav-list">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`app-nav-btn ${isActive ? 'active' : ''} ${
+                    item.locked ? 'is-locked' : ''
+                  }`}
+                  onClick={() => onSelectSection(item.id)}
+                >
+                  <Icon size={16} />
+                  <span>{item.label}</span>
+                  {item.locked && <Lock size={12} className="nav-lock-icon" />}
+                  {typeof item.badge === 'number' && (
+                    <span className="nav-alert-badge num">{item.badge}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       </header>
     </>
   );

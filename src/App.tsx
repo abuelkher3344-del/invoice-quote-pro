@@ -1,26 +1,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, History, PenLine, Printer, Copy } from 'lucide-react';
+import { Copy, Eye, History, PenLine, Printer } from 'lucide-react';
+import { CustomersSection } from './components/CustomersSection';
 import { Header } from './components/Header';
+import { InventorySection } from './components/InventorySection';
 import { InvoiceEditor } from './components/InvoiceEditor';
 import { InvoicePreview } from './components/InvoicePreview';
 import { PrintDocument } from './components/PrintDocument';
+import { ProductsSection } from './components/ProductsSection';
+import { ReturnsSectionHeader } from './components/ReturnsSection';
 import { SavedDocuments } from './components/SavedDocuments';
-import { StoreIdentityModal } from './components/StoreIdentityModal';
+import { SettingsSection } from './components/SettingsSection';
 import { Toast } from './components/Toast';
 import {
+  APP_NAME_AR,
   DEMO_MAX_SAVED_DOCS,
   buildAutoDocNumber,
   createDemoSampleDocument,
+  createDemoSampleQuote,
   createEmptyDocument,
   createId,
+  createSampleCustomers,
+  createSampleProducts,
+  getNowTime24,
   getTodayIsoDate,
   swapDocNumberPrefix,
 } from './constants/defaults';
 import type {
   AppEdition,
+  AppSection,
+  Customer,
   DocumentCounters,
   DocumentType,
+  Employee,
+  InventoryLog,
   InvoiceDocument,
+  PermissionsConfig,
+  Product,
   StoreIdentity,
   ThemeMode,
 } from './types/invoice';
@@ -31,18 +46,41 @@ import {
   downloadTextFile,
 } from './utils/exporters';
 import { formatMoney } from './utils/formatters';
-import { calculateInvoiceTotals, getDocumentWording } from './utils/invoiceEngine';
+import {
+  adjustProductStock,
+  applyDocumentStockChange,
+} from './utils/inventoryEngine';
+import {
+  calculateInvoiceTotals,
+  convertQuoteToInvoice,
+  createReturnFromInvoice,
+  getDocumentWording,
+  isInvoiceType,
+} from './utils/invoiceEngine';
+import { canPerform } from './utils/permissions';
 import { triggerIsolatedPrint } from './utils/printDocument';
 import {
   buildBackupJson,
+  loadActiveEmployeeId,
   loadCounters,
+  loadCustomers,
   loadDraftDocument,
+  loadEmployees,
+  loadInventoryLogs,
+  loadPermissions,
+  loadProducts,
   loadSavedDocuments,
   loadStoreIdentity,
   loadTheme,
   parseBackupJson,
+  saveActiveEmployeeId,
   saveCounters,
+  saveCustomers,
   saveDraftDocument,
+  saveEmployees,
+  saveInventoryLogs,
+  savePermissions,
+  saveProducts,
   saveSavedDocuments,
   saveStoreIdentity,
   saveTheme,
@@ -57,21 +95,87 @@ type MobileTab = 'editor' | 'preview' | 'history';
 export function App({ edition = 'pro' }: AppProps) {
   const isDemo = edition === 'demo';
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme(edition));
-  const [identity, setIdentity] = useState<StoreIdentity>(() => loadStoreIdentity(edition));
-  const [counters, setCounters] = useState<DocumentCounters>(() => loadCounters(edition));
+  const [identity, setIdentity] = useState<StoreIdentity>(() =>
+    loadStoreIdentity(edition),
+  );
+  const [counters, setCounters] = useState<DocumentCounters>(() =>
+    loadCounters(edition),
+  );
   const [doc, setDoc] = useState<InvoiceDocument>(() =>
     loadDraftDocument(edition, loadStoreIdentity(edition)),
   );
   const [savedDocs, setSavedDocs] = useState<InvoiceDocument[]>(() =>
     loadSavedDocuments(edition, loadStoreIdentity(edition)),
   );
+  const [customers, setCustomers] = useState<Customer[]>(() =>
+    loadCustomers(edition),
+  );
+  const [products, setProducts] = useState<Product[]>(() =>
+    loadProducts(edition),
+  );
+  const [inventoryLogs, setInventoryLogs] = useState<InventoryLog[]>(() =>
+    loadInventoryLogs(edition),
+  );
+  const [employees, setEmployees] = useState<Employee[]>(() =>
+    loadEmployees(edition),
+  );
+  const [permissions, setPermissions] = useState<PermissionsConfig>(() =>
+    loadPermissions(edition),
+  );
+  const [activeEmployeeId, setActiveEmployeeId] = useState<string>(() =>
+    loadActiveEmployeeId(edition, loadEmployees(edition)),
+  );
+
+  const [activeSection, setActiveSection] = useState<AppSection>('invoices');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [identityOpen, setIdentityOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileTab>('editor');
   const [isPrinting, setIsPrinting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const isPrintingRef = useRef(false);
+
+  const activeEmployee = useMemo(
+    () =>
+      employees.find((e) => e.id === activeEmployeeId) ??
+      employees.find((e) => e.active) ??
+      employees[0],
+    [employees, activeEmployeeId],
+  );
+
+  const canEditPrices = canPerform(permissions, activeEmployee, 'editPrices');
+  const canApplyDiscount = canPerform(permissions, activeEmployee, 'applyDiscount');
+  const canManageReturns = canPerform(permissions, activeEmployee, 'manageReturns');
+  const canManageCustomers = canPerform(
+    permissions,
+    activeEmployee,
+    'manageCustomers',
+  );
+  const canManageProducts = canPerform(
+    permissions,
+    activeEmployee,
+    'manageProducts',
+  );
+  const canManageInventory = canPerform(
+    permissions,
+    activeEmployee,
+    'manageInventory',
+  );
+  const canManageSettings = canPerform(
+    permissions,
+    activeEmployee,
+    'manageSettings',
+  );
+  const canViewReports = canPerform(permissions, activeEmployee, 'viewReports');
+  const canDeleteDocuments = canPerform(
+    permissions,
+    activeEmployee,
+    'deleteDocuments',
+  );
+
+  const lowStockAlertCount = useMemo(
+    () => products.filter((p) => p.stockQuantity <= p.minStockAlert).length,
+    [products],
+  );
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -105,6 +209,30 @@ export function App({ edition = 'pro' }: AppProps) {
     saveSavedDocuments(savedDocs, edition);
   }, [savedDocs, edition]);
 
+  useEffect(() => {
+    saveCustomers(customers, edition);
+  }, [customers, edition]);
+
+  useEffect(() => {
+    saveProducts(products, edition);
+  }, [products, edition]);
+
+  useEffect(() => {
+    saveInventoryLogs(inventoryLogs, edition);
+  }, [inventoryLogs, edition]);
+
+  useEffect(() => {
+    saveEmployees(employees, edition);
+  }, [employees, edition]);
+
+  useEffect(() => {
+    savePermissions(permissions, edition);
+  }, [permissions, edition]);
+
+  useEffect(() => {
+    saveActiveEmployeeId(activeEmployeeId, edition);
+  }, [activeEmployeeId, edition]);
+
   const totals = useMemo(() => calculateInvoiceTotals(doc), [doc]);
   const wording = useMemo(
     () => getDocumentWording(doc.docType, doc.vatEnabled, doc.vatRate),
@@ -116,7 +244,40 @@ export function App({ edition = 'pro' }: AppProps) {
     [editingId, savedDocs],
   );
 
-  const handleSwitchDocType = (nextType: DocumentType) => {
+  const startFreshDocForType = useCallback(
+    (nextType: DocumentType) => {
+      const seq = counters[nextType];
+      const nextNum = buildAutoDocNumber(nextType, seq);
+      setCounters((prev) => ({ ...prev, [nextType]: seq + 1 }));
+      setDoc(
+        createEmptyDocument(
+          nextType,
+          nextNum,
+          identity,
+          getTodayIsoDate(),
+          getNowTime24(),
+        ),
+      );
+      setEditingId(null);
+      setMobileTab('editor');
+    },
+    [counters, identity],
+  );
+
+  const handleSelectSection = (section: AppSection) => {
+    setActiveSection(section);
+    if (section === 'invoices' && !isInvoiceType(doc.docType)) {
+      startFreshDocForType('tax_invoice');
+    } else if (section === 'quotes' && doc.docType !== 'quote') {
+      startFreshDocForType('quote');
+    } else if (section === 'returns' && doc.docType !== 'return') {
+      startFreshDocForType('return');
+    }
+  };
+
+  const handleSwitchInvoiceSubtype = (
+    nextType: 'tax_invoice' | 'simplified_invoice',
+  ) => {
     if (doc.docType === nextType) return;
     setDoc((prev) => ({
       ...prev,
@@ -125,9 +286,9 @@ export function App({ edition = 'pro' }: AppProps) {
       updatedAt: new Date().toISOString(),
     }));
     showToast(
-      nextType === 'quote'
-        ? 'تم التحويل إلى وضع عرض السعر'
-        : 'تم التحويل إلى وضع فاتورة المبيعات',
+      nextType === 'tax_invoice'
+        ? 'تم التبديل إلى فاتورة ضريبية'
+        : 'تم التبديل إلى فاتورة مبسطة',
     );
   };
 
@@ -144,28 +305,38 @@ export function App({ edition = 'pro' }: AppProps) {
   };
 
   const handleNewDocument = () => {
-    const seq = counters[doc.docType];
-    const nextNum = buildAutoDocNumber(doc.docType, seq);
-    setCounters((prev) => ({ ...prev, [doc.docType]: seq + 1 }));
-    setDoc(createEmptyDocument(doc.docType, nextNum, identity, getTodayIsoDate()));
-    setEditingId(null);
-    setMobileTab('editor');
-    showToast(
-      doc.docType === 'quote'
-        ? 'تم إنشاء عرض سعر جديد نظيف'
-        : 'تم إنشاء فاتورة جديدة نظيفة',
-    );
+    const targetType: DocumentType =
+      activeSection === 'quotes'
+        ? 'quote'
+        : activeSection === 'returns'
+          ? 'return'
+          : isInvoiceType(doc.docType)
+            ? doc.docType
+            : 'tax_invoice';
+    startFreshDocForType(targetType);
+    const label = getDocumentWording(
+      targetType,
+      identity.defaultVatEnabled,
+      identity.defaultVatRate,
+    ).title;
+    showToast(`تم إنشاء ${label} جديد`);
   };
 
   const handleFillDemoSample = () => {
     const sample = createDemoSampleDocument(getTodayIsoDate());
+    const sampleQuote = createDemoSampleQuote(getTodayIsoDate());
     setDoc(sample);
+    setSavedDocs([sample, sampleQuote]);
+    setCustomers(createSampleCustomers());
+    setProducts(createSampleProducts());
     setEditingId(null);
-    showToast('تمت تعبئة فاتورة تجريبية متكاملة للمعاينة');
+    setActiveSection('invoices');
+    showToast('تمت استعادة البيانات التجريبية الكاملة بنجاح');
   };
 
   const handleIdentityChange = (nextIdentity: StoreIdentity) => {
-    const currencyChanged = nextIdentity.defaultCurrency !== identity.defaultCurrency;
+    const currencyChanged =
+      nextIdentity.defaultCurrency !== identity.defaultCurrency;
     const vatChanged =
       nextIdentity.defaultVatEnabled !== identity.defaultVatEnabled ||
       nextIdentity.defaultVatRate !== identity.defaultVatRate;
@@ -184,41 +355,61 @@ export function App({ edition = 'pro' }: AppProps) {
 
   const handleSaveToHistory = () => {
     const nowIso = new Date().toISOString();
-    if (isEditingSaved && editingId) {
-      const updatedDoc: InvoiceDocument = {
-        ...doc,
-        id: editingId,
-        updatedAt: nowIso,
-      };
-      setSavedDocs((prev) =>
-        prev.map((item) => (item.id === editingId ? updatedDoc : item)),
-      );
-      showToast('تم تحديث المستند المحفوظ في السجل');
-      return;
-    }
+    const actorName = activeEmployee?.name ?? 'النظام';
+    const existingSaved =
+      isEditingSaved && editingId
+        ? savedDocs.find((d) => d.id === editingId) ?? null
+        : null;
 
-    if (isDemo && savedDocs.length >= DEMO_MAX_SAVED_DOCS) {
+    if (!existingSaved && isDemo && savedDocs.length >= DEMO_MAX_SAVED_DOCS) {
       showToast(
-        `في نسخة المعاينة الحد الأقصى ${DEMO_MAX_SAVED_DOCS} مستندات في السجل. احذف مستنداً أو اطلب النسخة الكاملة.`,
+        `في نسخة المعاينة الحد الأقصى ${DEMO_MAX_SAVED_DOCS} مستندات محفوظة. احذف مستنداً لتوفير مساحة.`,
       );
       return;
     }
 
-    const newId = createId('saved');
-    const savedCopy: InvoiceDocument = {
+    const willApplyStock =
+      isInvoiceType(doc.docType) || doc.docType === 'return';
+
+    const docToSave: InvoiceDocument = {
       ...doc,
-      id: newId,
+      id: existingSaved ? existingSaved.id : createId('saved'),
+      stockApplied: willApplyStock,
+      createdByEmployeeName: doc.createdByEmployeeName ?? actorName,
       items: doc.items.map((item) => ({ ...item })),
       updatedAt: nowIso,
     };
 
-    setSavedDocs((prev) => [savedCopy, ...prev]);
-    setEditingId(newId);
-    showToast(
-      doc.docType === 'quote'
-        ? 'تم حفظ عرض السعر في السجل بنجاح'
-        : 'تم حفظ الفاتورة في السجل بنجاح',
+    const { updatedProducts, newLogs } = applyDocumentStockChange(
+      products,
+      docToSave,
+      existingSaved,
+      actorName,
     );
+
+    if (newLogs.length > 0) {
+      setProducts(updatedProducts);
+      setInventoryLogs((prev) => [...newLogs, ...prev].slice(0, 300));
+    }
+
+    if (existingSaved) {
+      setSavedDocs((prev) =>
+        prev.map((item) => (item.id === existingSaved.id ? docToSave : item)),
+      );
+      showToast(
+        newLogs.length > 0
+          ? 'تم تحديث المستند وتعديل كميات المخزون تلقائياً'
+          : 'تم تحديث المستند المحفوظ في السجل',
+      );
+    } else {
+      setSavedDocs((prev) => [docToSave, ...prev]);
+      setEditingId(docToSave.id);
+      showToast(
+        newLogs.length > 0
+          ? `تم حفظ ${wording.title} وتحديث المخزون تلقائياً`
+          : `تم حفظ ${wording.title} في السجل بنجاح`,
+      );
+    }
   };
 
   const handlePrint = (targetDoc: InvoiceDocument = doc) => {
@@ -246,7 +437,7 @@ export function App({ edition = 'pro' }: AppProps) {
     const text = buildWhatsAppSummary(targetDoc, targetTotals, identity, edition);
     const ok = await copyTextToClipboard(text);
     if (ok) {
-      showToast('تم نسخ ملخص الفاتورة بصيغة واتساب احترافية');
+      showToast('تم نسخ ملخص المستند بصيغة واتساب احترافية');
     } else {
       showToast('تعذر النسخ التلقائي — تأكد من صلاحية الحافظة');
     }
@@ -264,6 +455,9 @@ export function App({ edition = 'pro' }: AppProps) {
       items: savedDoc.items.map((item) => ({ ...item })),
     });
     setEditingId(savedDoc.id);
+    if (savedDoc.docType === 'quote') setActiveSection('quotes');
+    else if (savedDoc.docType === 'return') setActiveSection('returns');
+    else setActiveSection('invoices');
     setMobileTab('editor');
     showToast(`تم فتح المستند ${savedDoc.docNumber || ''} للتعديل`);
   };
@@ -277,15 +471,73 @@ export function App({ edition = 'pro' }: AppProps) {
       id: createId('doc'),
       docNumber: nextNum,
       issueDate: getTodayIsoDate(),
+      issueTime: getNowTime24(),
+      stockApplied: false,
       items: savedDoc.items.map((item) => ({ ...item, id: createId('item') })),
       updatedAt: new Date().toISOString(),
     });
     setEditingId(null);
+    if (savedDoc.docType === 'quote') setActiveSection('quotes');
+    else if (savedDoc.docType === 'return') setActiveSection('returns');
+    else setActiveSection('invoices');
     setMobileTab('editor');
     showToast(`تم إنشاء نسخة جديدة برقم ${nextNum}`);
   };
 
+  const handleConvertQuoteToInvoice = (sourceQuote: InvoiceDocument = doc) => {
+    const targetType: 'tax_invoice' | 'simplified_invoice' =
+      sourceQuote.vatEnabled && sourceQuote.vatRate > 0
+        ? 'tax_invoice'
+        : 'simplified_invoice';
+    const seq = counters[targetType];
+    const nextNum = buildAutoDocNumber(targetType, seq);
+    setCounters((prev) => ({ ...prev, [targetType]: seq + 1 }));
+
+    const converted = convertQuoteToInvoice(
+      sourceQuote,
+      nextNum,
+      targetType,
+      getTodayIsoDate(),
+      getNowTime24(),
+      activeEmployee?.name,
+    );
+
+    setDoc(converted);
+    setEditingId(null);
+    setActiveSection('invoices');
+    setMobileTab('editor');
+    showToast(`تم تحويل عرض السعر إلى فاتورة برقم ${nextNum} (جاهزة للحفظ والطباعة)`);
+  };
+
+  const handleCreateReturnFromInvoice = (invoice: InvoiceDocument) => {
+    if (!canManageReturns) {
+      showToast('صلاحية إدارة المرتجعات مقفلة لهذا الحساب');
+      return;
+    }
+    const seq = counters.return;
+    const nextNum = buildAutoDocNumber('return', seq);
+    setCounters((prev) => ({ ...prev, return: seq + 1 }));
+
+    const returnDoc = createReturnFromInvoice(
+      invoice,
+      nextNum,
+      getTodayIsoDate(),
+      getNowTime24(),
+      activeEmployee?.name,
+    );
+
+    setDoc(returnDoc);
+    setEditingId(null);
+    setActiveSection('returns');
+    setMobileTab('editor');
+    showToast(`تم إنشاء إشعار مرتجع ${nextNum} مرتبط بالفاتورة ${invoice.docNumber}`);
+  };
+
   const handleDeleteSaved = (id: string) => {
+    if (!canDeleteDocuments) {
+      showToast('صلاحية حذف المستندات مقفلة لهذا الحساب');
+      return;
+    }
     setSavedDocs((prev) => prev.filter((d) => d.id !== id));
     if (editingId === id) {
       setEditingId(null);
@@ -293,11 +545,68 @@ export function App({ edition = 'pro' }: AppProps) {
     showToast('تم حذف المستند من السجل');
   };
 
+  const handleAdjustStock = (productId: string, delta: number, note: string) => {
+    if (!canManageInventory) {
+      showToast('صلاحية تعديل المخزون مقفلة');
+      return;
+    }
+    const { updatedProducts, log } = adjustProductStock(
+      products,
+      productId,
+      delta,
+      note,
+      activeEmployee?.name ?? 'النظام',
+    );
+    setProducts(updatedProducts);
+    if (log) {
+      setInventoryLogs((prev) => [log, ...prev].slice(0, 300));
+      showToast(
+        `تم تحديث مخزون "${log.productName}" إلى ${log.newQty}`,
+      );
+    }
+  };
+
+  const handleStartDocForCustomer = (
+    customer: Customer,
+    docType: 'tax_invoice' | 'quote',
+  ) => {
+    const seq = counters[docType];
+    const nextNum = buildAutoDocNumber(docType, seq);
+    setCounters((prev) => ({ ...prev, [docType]: seq + 1 }));
+    const blank = createEmptyDocument(
+      docType,
+      nextNum,
+      identity,
+      getTodayIsoDate(),
+      getNowTime24(),
+    );
+    setDoc({
+      ...blank,
+      customerId: customer.id,
+      customerCode: customer.code,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      customerTaxNumber: customer.taxNumber,
+      customerAddress: customer.address,
+      customerPostalCode: customer.postalCode,
+    });
+    setEditingId(null);
+    setActiveSection(docType === 'quote' ? 'quotes' : 'invoices');
+    setMobileTab('editor');
+    showToast(`تم تجهيز ${docType === 'quote' ? 'عرض سعر' : 'فاتورة'} للعميل ${customer.name}`);
+  };
+
   const handleExportBackup = () => {
-    const json = buildBackupJson(identity, savedDocs, counters);
-    const filename = `InvoiceQuotePro_Backup_${getTodayIsoDate()}.json`;
+    const json = buildBackupJson(identity, savedDocs, counters, {
+      customers,
+      products,
+      inventoryLogs,
+      employees,
+      permissions,
+    });
+    const filename = `AlFatoraAlThakiya_Backup_${getTodayIsoDate()}.json`;
     downloadTextFile(filename, json);
-    showToast('تم تنزيل ملف النسخة الاحتياطية بنجاح');
+    showToast('تم تنزيل ملف النسخة الاحتياطية الكاملة بنجاح');
   };
 
   const handleImportBackup = (jsonText: string) => {
@@ -306,139 +615,300 @@ export function App({ edition = 'pro' }: AppProps) {
       setIdentity(restored.identity);
       setSavedDocs(restored.savedDocuments);
       setCounters(restored.counters);
+      if (restored.customers.length > 0) setCustomers(restored.customers);
+      if (restored.products.length > 0) setProducts(restored.products);
+      if (restored.inventoryLogs.length > 0) setInventoryLogs(restored.inventoryLogs);
+      setEmployees(restored.employees);
+      setPermissions(restored.permissions);
       setEditingId(null);
-      showToast(`تمت استعادة ${restored.savedDocuments.length} مستند وهوية المتجر بنجاح`);
+      showToast(
+        `تمت استعادة ${restored.savedDocuments.length} مستند وإعدادات المتجر بنجاح`,
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'تعذر استيراد النسخة الاحتياطية');
+      showToast(
+        err instanceof Error ? err.message : 'تعذر استيراد النسخة الاحتياطية',
+      );
     }
   };
+
+  const isDocWorkspace =
+    activeSection === 'invoices' ||
+    activeSection === 'quotes' ||
+    activeSection === 'returns';
+
+  const savedDefaultFilter =
+    activeSection === 'quotes'
+      ? 'quote'
+      : activeSection === 'returns'
+        ? 'return'
+        : activeSection === 'invoices'
+          ? 'invoices'
+          : 'all';
 
   return (
     <div className="app-shell">
       <Header
         edition={edition}
         identity={identity}
-        docType={doc.docType}
+        activeSection={activeSection}
         theme={theme}
-        onSwitchDocType={handleSwitchDocType}
+        employees={employees}
+        activeEmployee={activeEmployee}
+        permissions={permissions}
+        lowStockAlertCount={lowStockAlertCount}
+        onSelectSection={handleSelectSection}
+        onSelectActiveEmployee={(id) => {
+          setActiveEmployeeId(id);
+          const emp = employees.find((x) => x.id === id);
+          if (emp) {
+            showToast(`تم التبديل إلى الموظف: ${emp.name} (${emp.jobTitle})`);
+          }
+        }}
         onNewDocument={handleNewDocument}
-        onOpenIdentity={() => setIdentityOpen(true)}
-        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={() =>
+          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+        }
         onFillDemoSample={handleFillDemoSample}
       />
 
-      {/* Mobile Tab Switcher */}
-      <div className="mobile-tabs no-print">
-        <div className="mobile-tabs-bar" role="tablist">
-          <button
-            type="button"
-            className={`mobile-tab-btn ${mobileTab === 'editor' ? 'active' : ''}`}
-            onClick={() => setMobileTab('editor')}
-          >
-            <PenLine size={15} />
-            <span>المحرر</span>
-          </button>
-          <button
-            type="button"
-            className={`mobile-tab-btn ${mobileTab === 'preview' ? 'active' : ''}`}
-            onClick={() => setMobileTab('preview')}
-          >
-            <Eye size={15} />
-            <span>المعاينة A4</span>
-          </button>
-          <button
-            type="button"
-            className={`mobile-tab-btn ${mobileTab === 'history' ? 'active' : ''}`}
-            onClick={() => setMobileTab('history')}
-          >
-            <History size={15} />
-            <span>السجل ({savedDocs.length})</span>
-          </button>
+      {/* Mobile Tab Switcher for document workspaces */}
+      {isDocWorkspace && (
+        <div className="mobile-tabs no-print">
+          <div className="mobile-tabs-bar" role="tablist">
+            <button
+              type="button"
+              className={`mobile-tab-btn ${mobileTab === 'editor' ? 'active' : ''}`}
+              onClick={() => setMobileTab('editor')}
+            >
+              <PenLine size={15} />
+              <span>المحرر</span>
+            </button>
+            <button
+              type="button"
+              className={`mobile-tab-btn ${mobileTab === 'preview' ? 'active' : ''}`}
+              onClick={() => setMobileTab('preview')}
+            >
+              <Eye size={15} />
+              <span>المعاينة A4</span>
+            </button>
+            <button
+              type="button"
+              className={`mobile-tab-btn ${mobileTab === 'history' ? 'active' : ''}`}
+              onClick={() => setMobileTab('history')}
+            >
+              <History size={15} />
+              <span>السجل ({savedDocs.length})</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <main className="main-container no-print">
-        <div className="workspace-grid">
-          <div className={mobileTab !== 'editor' ? 'mobile-hidden' : ''}>
-            <InvoiceEditor
-              doc={doc}
-              totals={totals}
-              onChange={(updater) =>
-                setDoc((prev) => ({
-                  ...updater(prev),
-                  updatedAt: new Date().toISOString(),
-                }))
-              }
-              onRegenerateNumber={handleRegenerateNumber}
-            />
-          </div>
+        {isDocWorkspace && (
+          <>
+            {activeSection === 'returns' && (
+              <ReturnsSectionHeader
+                products={products}
+                savedDocs={savedDocs}
+                defaultCurrency={identity.defaultCurrency}
+                canManageReturns={canManageReturns}
+                onCreateReturnFromInvoice={handleCreateReturnFromInvoice}
+                onNewBlankReturn={() => startFreshDocForType('return')}
+              />
+            )}
 
-          <div className={mobileTab !== 'preview' ? 'mobile-hidden' : ''}>
-            <InvoicePreview
-              edition={edition}
-              identity={identity}
-              doc={doc}
-              totals={totals}
-              isEditingSaved={isEditingSaved}
-              isPrinting={isPrinting}
-              onPrint={() => handlePrint(doc)}
-              onCopyWhatsApp={() => handleCopyWhatsApp(doc)}
-              onOpenWhatsApp={handleOpenWhatsApp}
-              onSaveDocument={handleSaveToHistory}
-            />
-          </div>
-        </div>
+            {(activeSection !== 'returns' || canManageReturns) && (
+              <div className="workspace-grid">
+                <div className={mobileTab !== 'editor' ? 'mobile-hidden' : ''}>
+                  <InvoiceEditor
+                    doc={doc}
+                    totals={totals}
+                    customers={customers}
+                    products={products}
+                    canEditPrices={canEditPrices}
+                    canApplyDiscount={canApplyDiscount}
+                    onChange={(updater) =>
+                      setDoc((prev) => ({
+                        ...updater(prev),
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                    onRegenerateNumber={handleRegenerateNumber}
+                    onSwitchInvoiceSubtype={handleSwitchInvoiceSubtype}
+                    onConvertQuoteToInvoice={() =>
+                      handleConvertQuoteToInvoice(doc)
+                    }
+                    onNotify={showToast}
+                  />
+                </div>
 
-        <div className={mobileTab !== 'history' ? 'mobile-hidden' : ''}>
-          <SavedDocuments
-            edition={edition}
-            documents={savedDocs}
-            editingId={editingId}
-            onLoadDocument={handleLoadSaved}
-            onDuplicateDocument={handleDuplicateSaved}
-            onPrintDocument={handlePrint}
-            onCopyDocumentWhatsApp={handleCopyWhatsApp}
-            onDeleteDocument={handleDeleteSaved}
+                <div className={mobileTab !== 'preview' ? 'mobile-hidden' : ''}>
+                  <InvoicePreview
+                    edition={edition}
+                    identity={identity}
+                    doc={doc}
+                    totals={totals}
+                    isEditingSaved={isEditingSaved}
+                    isPrinting={isPrinting}
+                    onPrint={() => handlePrint(doc)}
+                    onCopyWhatsApp={() => handleCopyWhatsApp(doc)}
+                    onOpenWhatsApp={handleOpenWhatsApp}
+                    onSaveDocument={handleSaveToHistory}
+                    onConvertQuoteToInvoice={() =>
+                      handleConvertQuoteToInvoice(doc)
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className={mobileTab !== 'history' ? 'mobile-hidden' : ''}>
+              <SavedDocuments
+                key={savedDefaultFilter}
+                edition={edition}
+                documents={savedDocs}
+                editingId={editingId}
+                defaultFilter={savedDefaultFilter}
+                canManageReturns={canManageReturns}
+                canDeleteDocuments={canDeleteDocuments}
+                onLoadDocument={handleLoadSaved}
+                onDuplicateDocument={handleDuplicateSaved}
+                onPrintDocument={handlePrint}
+                onCopyDocumentWhatsApp={handleCopyWhatsApp}
+                onConvertQuoteToInvoice={handleConvertQuoteToInvoice}
+                onCreateReturnFromInvoice={handleCreateReturnFromInvoice}
+                onDeleteDocument={handleDeleteSaved}
+              />
+            </div>
+          </>
+        )}
+
+        {activeSection === 'customers' && (
+          <CustomersSection
+            customers={customers}
+            canManage={canManageCustomers}
+            onAddCustomer={(c) => setCustomers((prev) => [c, ...prev])}
+            onUpdateCustomer={(c) =>
+              setCustomers((prev) =>
+                prev.map((item) => (item.id === c.id ? c : item)),
+              )
+            }
+            onDeleteCustomer={(id) => {
+              setCustomers((prev) => prev.filter((c) => c.id !== id));
+              showToast('تم حذف سجل العميل');
+            }}
+            onStartDocumentForCustomer={handleStartDocForCustomer}
+            onNotify={showToast}
           />
-        </div>
+        )}
+
+        {activeSection === 'products' && (
+          <ProductsSection
+            products={products}
+            defaultCurrency={identity.defaultCurrency}
+            defaultVatRate={identity.defaultVatRate}
+            canManage={canManageProducts}
+            onAddProduct={(p) => setProducts((prev) => [p, ...prev])}
+            onUpdateProduct={(p) =>
+              setProducts((prev) =>
+                prev.map((item) => (item.id === p.id ? p : item)),
+              )
+            }
+            onDeleteProduct={(id) => {
+              setProducts((prev) => prev.filter((p) => p.id !== id));
+              showToast('تم حذف المنتج من السجل');
+            }}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeSection === 'inventory' && (
+          <InventorySection
+            products={products}
+            logs={inventoryLogs}
+            savedDocs={savedDocs}
+            defaultCurrency={identity.defaultCurrency}
+            canManage={canManageInventory}
+            canViewReports={canViewReports}
+            onAdjustStock={handleAdjustStock}
+          />
+        )}
+
+        {activeSection === 'settings' && (
+          <SettingsSection
+            edition={edition}
+            identity={identity}
+            employees={employees}
+            activeEmployeeId={activeEmployee?.id ?? ''}
+            permissions={permissions}
+            canManageSettings={canManageSettings}
+            onChangeIdentity={handleIdentityChange}
+            onSaveEmployee={(emp) => {
+              setEmployees((prev) => {
+                const exists = prev.some((x) => x.id === emp.id);
+                return exists
+                  ? prev.map((x) => (x.id === emp.id ? emp : x))
+                  : [...prev, emp];
+              });
+            }}
+            onDeleteEmployee={(id) => {
+              setEmployees((prev) => prev.filter((e) => e.id !== id));
+              if (activeEmployeeId === id) {
+                setActiveEmployeeId('emp_owner');
+              }
+              showToast('تم حذف الموظف');
+            }}
+            onSelectActiveEmployee={(id) => {
+              setActiveEmployeeId(id);
+              const emp = employees.find((x) => x.id === id);
+              if (emp) {
+                showToast(`تم تفعيل حساب: ${emp.name}`);
+              }
+            }}
+            onChangePermissions={setPermissions}
+            onExportBackup={handleExportBackup}
+            onImportBackup={handleImportBackup}
+            onNotify={showToast}
+          />
+        )}
       </main>
 
       {/* Mobile Sticky Bottom Total Bar */}
-      <div className="mobile-sticky-bar no-print">
-        <div>
-          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-            {wording.totalLabel}
+      {isDocWorkspace && (
+        <div className="mobile-sticky-bar no-print">
+          <div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+              {wording.totalLabel}
+            </div>
+            <div className="num" style={{ fontSize: '1.05rem', fontWeight: 700 }}>
+              {formatMoney(totals.grandTotal, doc.currency)}
+            </div>
           </div>
-          <div className="num" style={{ fontSize: '1.05rem', fontWeight: 700 }}>
-            {formatMoney(totals.grandTotal, doc.currency)}
-          </div>
-        </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button
-            type="button"
-            className="btn btn-whatsapp btn-sm"
-            onClick={() => handleCopyWhatsApp(doc)}
-          >
-            <Copy size={14} />
-            <span>واتساب</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={isPrinting}
-            onClick={() => handlePrint(doc)}
-          >
-            <Printer size={14} />
-            <span>طباعة</span>
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-whatsapp btn-sm"
+              onClick={() => handleCopyWhatsApp(doc)}
+            >
+              <Copy size={14} />
+              <span>واتساب</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={isPrinting}
+              onClick={() => handlePrint(doc)}
+            >
+              <Printer size={14} />
+              <span>طباعة A4</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <footer className="app-footer no-print">
-        {isDemo
-          ? 'InvoiceQuotePro — نسخة معاينة تجريبية للعميل • تعمل بالكامل محلياً بدون إنترنت'
-          : `${identity.storeName} — مولّد الفواتير وعروض الأسعار الاحترافي (InvoiceQuotePro) • يعمل بالكامل محلياً بدون إنترنت`}
+        {APP_NAME_AR} — {identity.storeName} • نظام الفواتير وعروض الأسعار والمرتجعات والمخزون (يعمل محلياً بدون إنترنت)
       </footer>
 
       <PrintDocument
@@ -446,17 +916,6 @@ export function App({ edition = 'pro' }: AppProps) {
         identity={identity}
         doc={doc}
         totals={totals}
-      />
-
-      <StoreIdentityModal
-        open={identityOpen}
-        edition={edition}
-        identity={identity}
-        onChange={handleIdentityChange}
-        onClose={() => setIdentityOpen(false)}
-        onExportBackup={handleExportBackup}
-        onImportBackup={handleImportBackup}
-        onNotify={showToast}
       />
 
       <Toast message={toast} />

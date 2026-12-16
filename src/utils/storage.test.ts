@@ -55,21 +55,26 @@ describe('storage and backup serialization', () => {
     };
     saveStoreIdentity(proIdentity, 'pro');
     expect(loadStoreIdentity('pro').storeName).toBe('متجر النجاح');
-    expect(loadStoreIdentity('demo').storeName).toContain('نموذج معاينة');
+    expect(loadStoreIdentity('demo').storeName).toContain('الفاتورة الذكية');
 
-    const docs = [1, 2, 3, 4].map((n) =>
-      createEmptyDocument('invoice', `INV-2026-000${n}`, proIdentity, '2026-12-15'),
+    const docs = Array.from({ length: 14 }, (_, idx) =>
+      createEmptyDocument(
+        'tax_invoice',
+        `INV-2026-${String(idx + 1).padStart(4, '0')}`,
+        proIdentity,
+        '2026-12-17',
+      ),
     );
     saveSavedDocuments(docs, 'pro');
     saveSavedDocuments(docs, 'demo');
 
-    expect(loadSavedDocuments('pro', proIdentity)).toHaveLength(4);
+    expect(loadSavedDocuments('pro', proIdentity)).toHaveLength(14);
     expect(loadSavedDocuments('demo', loadStoreIdentity('demo'))).toHaveLength(
       DEMO_MAX_SAVED_DOCS,
     );
   });
 
-  it('recovers cleanly from corrupted JSON and supports Pro backup export/import', () => {
+  it('recovers cleanly from corrupted JSON and supports v2 & legacy v1 backups', () => {
     window.localStorage.setItem('iqp_pro_identity', '{broken-json');
     window.localStorage.setItem('iqp_pro_saved', 'not-an-array');
 
@@ -78,8 +83,8 @@ describe('storage and backup serialization', () => {
     expect(loadSavedDocuments('pro', fallback)).toEqual([]);
 
     const customIdentity = { ...PRO_DEFAULT_STORE_IDENTITY, storeName: 'مؤسسة القمة' };
-    const doc = createEmptyDocument('quote', 'QT-2026-0099', customIdentity, '2026-12-15');
-    saveCounters({ invoice: 12, quote: 100 }, 'pro');
+    const doc = createEmptyDocument('quote', 'QT-2026-0099', customIdentity, '2026-12-17');
+    saveCounters({ tax_invoice: 12, simplified_invoice: 4, quote: 100, return: 2 }, 'pro');
 
     const backup = buildBackupJson(customIdentity, [doc], loadCounters('pro'));
     const restored = parseBackupJson(backup);
@@ -87,7 +92,36 @@ describe('storage and backup serialization', () => {
     expect(restored.identity.storeName).toBe('مؤسسة القمة');
     expect(restored.savedDocuments).toHaveLength(1);
     expect(restored.savedDocuments[0].docNumber).toBe('QT-2026-0099');
-    expect(restored.counters).toEqual({ invoice: 12, quote: 100 });
+    expect(restored.counters).toEqual({
+      tax_invoice: 12,
+      simplified_invoice: 4,
+      quote: 100,
+      return: 2,
+    });
+
+    // Legacy v1 InvoiceQuotePro backup migration
+    const v1Legacy = JSON.stringify({
+      app: 'InvoiceQuotePro',
+      version: 1,
+      identity: customIdentity,
+      savedDocuments: [
+        {
+          id: 'old_1',
+          docType: 'invoice',
+          docNumber: 'INV-2025-0001',
+          issueDate: '2025-11-01',
+          customerName: 'عميل قديم',
+          items: [{ id: 'x', name: 'بند', quantity: 1, unitPrice: 100 }],
+          vatEnabled: true,
+          vatRate: 15,
+          currency: 'SAR',
+        },
+      ],
+      counters: { invoice: 9, quote: 3 },
+    });
+    const migrated = parseBackupJson(v1Legacy);
+    expect(migrated.savedDocuments[0].docType).toBe('tax_invoice');
+    expect(migrated.counters.tax_invoice).toBe(9);
 
     expect(() => parseBackupJson('{"app":"OtherApp"}')).toThrow();
   });

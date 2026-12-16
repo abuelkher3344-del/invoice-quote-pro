@@ -1,7 +1,7 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm;
+    margin: 11mm;
   }
 
   *,
@@ -31,8 +31,8 @@
     background: #ffffff !important;
     color: #0f172a !important;
     font-family: 'Segoe UI', 'Geeza Pro', 'Noto Sans Arabic', Tahoma, Arial, sans-serif !important;
-    font-size: 10pt !important;
-    line-height: 1.5 !important;
+    font-size: 9.8pt !important;
+    line-height: 1.45 !important;
   }
 
   .no-print,
@@ -42,7 +42,6 @@
   .main-container,
   .mobile-sticky-bar,
   .app-footer,
-  .modal-backdrop,
   .toast-banner,
   #iqp-print-frame,
   button,
@@ -65,96 +64,15 @@
     print-color-adjust: exact;
   }
 
-  .print-accent-bar {
-    height: 5px;
-    border-radius: 3px;
-    margin-bottom: 12px;
-  }
-
-  .print-demo-ribbon {
-    background: #fffbeb !important;
-    border: 1px solid #fcd34d;
-    color: #92400e !important;
-    padding: 6px 10px;
-    border-radius: 5px;
-    font-size: 8.5pt;
-    font-weight: 700;
-    text-align: center;
-    margin-bottom: 10px;
-  }
-
-  .print-header-table {
-    width: 100%;
-    border-collapse: collapse;
-    border-bottom: 1.5px solid #cbd5e1;
-    margin-bottom: 12px;
-  }
-
-  .print-header-table td {
-    display: table-cell !important;
-    padding: 0 0 10px 0;
-    vertical-align: top;
-  }
-
-  .print-items-table {
-    width: 100%;
-    border-collapse: collapse;
-    margin-bottom: 14px;
-    font-size: 9.2pt;
-  }
-
-  .print-items-table thead {
+  .paper-table thead {
     display: table-header-group;
   }
 
-  .print-items-table tr {
+  .paper-table tr,
+  .paper-summary-grid,
+  .paper-tafqeet-box,
+  .paper-footer-rect {
     break-inside: avoid;
     page-break-inside: avoid;
-  }
-
-  .print-items-table th,
-  .print-items-table td {
-    display: table-cell !important;
-    border: 1px solid #cbd5e1;
-    padding: 7px 8px;
-    text-align: right;
-  }
-
-  .print-items-table th {
-    background: #f1f5f9 !important;
-    font-weight: 700;
-  }
-
-  .print-summary-table {
-    width: 100%;
-    border-collapse: collapse;
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-
-  .print-summary-table td {
-    display: table-cell !important;
-    vertical-align: top;
-  }
-
-  .print-totals-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 9.4pt;
-  }
-
-  .print-totals-table td {
-    display: table-cell !important;
-    border: 1px solid #cbd5e1;
-    padding: 6px 10px;
-  }
-
-  .print-footer {
-    margin-top: 18px;
-    padding-top: 8px;
-    border-top: 1px solid #cbd5e1;
-    text-align: center;
-    font-size: 8.5pt;
-    color: #64748b;
   }
 }

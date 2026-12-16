@@ -4,7 +4,11 @@ import type {
   InvoiceTotals,
   StoreIdentity,
 } from '../types/invoice';
-import { formatDisplayDate, formatMoney, formatNumber } from './formatters';
+import {
+  formatEnglishDateTime,
+  formatMoney,
+  formatNumber,
+} from './formatters';
 import { getDocumentWording } from './invoiceEngine';
 
 export function buildWhatsAppSummary(
@@ -19,24 +23,40 @@ export function buildWhatsAppSummary(
   const lines: string[] = [
     `*${identity.storeName}*`,
     `*${wording.badgeTitle}* — رقم: ${doc.docNumber.trim() || '—'}`,
-    `التاريخ: ${formatDisplayDate(doc.issueDate)}`,
+    `التاريخ والوقت: ${formatEnglishDateTime(doc.issueDate, doc.issueTime)}`,
   ];
 
-  if (doc.secondaryDate.trim()) {
-    lines.push(`${wording.secondaryDateLabel}: ${formatDisplayDate(doc.secondaryDate)}`);
+  if (doc.docType === 'return' && doc.referenceDocNumber?.trim()) {
+    lines.push(`مرجع الفاتورة الأصلية: ${doc.referenceDocNumber.trim()}`);
   }
 
-  if (doc.customerName.trim() || doc.customerPhone.trim()) {
+  if (doc.secondaryDate.trim()) {
+    lines.push(
+      `${wording.secondaryDateLabel}: ${formatEnglishDateTime(doc.secondaryDate)}`,
+    );
+  }
+
+  if (
+    doc.customerName.trim() ||
+    doc.customerPhone.trim() ||
+    doc.customerTaxNumber.trim()
+  ) {
     lines.push('');
     lines.push('*بيانات العميل:*');
     if (doc.customerName.trim()) {
       lines.push(`• الاسم: ${doc.customerName.trim()}`);
     }
     if (doc.customerPhone.trim()) {
-      lines.push(`• الجوال: ${doc.customerPhone.trim()}`);
+      lines.push(`• الهاتف: ${doc.customerPhone.trim()}`);
+    }
+    if (doc.customerTaxNumber.trim()) {
+      lines.push(`• الرقم الضريبي: ${doc.customerTaxNumber.trim()}`);
     }
     if (doc.customerAddress.trim()) {
       lines.push(`• العنوان: ${doc.customerAddress.trim()}`);
+    }
+    if (doc.customerPostalCode.trim()) {
+      lines.push(`• الرمز البريدي: ${doc.customerPostalCode.trim()}`);
     }
   }
 
@@ -44,7 +64,7 @@ export function buildWhatsAppSummary(
   lines.push('*تفاصيل الأصناف:*');
 
   const activeItems = totals.items.filter(
-    (item) => item.name.trim().length > 0 || item.lineTotal > 0,
+    (item) => item.name.trim().length > 0 || item.lineTotalWithVat > 0,
   );
 
   if (activeItems.length === 0) {
@@ -52,35 +72,49 @@ export function buildWhatsAppSummary(
   } else {
     activeItems.forEach((item, idx) => {
       const name = item.name.trim() || `صنف ${idx + 1}`;
+      const codePart = item.itemCode.trim() ? `[${item.itemCode.trim()}] ` : '';
       lines.push(
-        `${idx + 1}. ${name} (${formatNumber(item.quantity, 0, 3)} × ${formatMoney(item.unitPrice, currency)}) = *${formatMoney(item.lineTotal, currency)}*`,
+        `${idx + 1}. ${codePart}${name} | الكمية: ${formatNumber(item.quantity, 0, 3)} | قبل الضريبة: ${formatMoney(item.lineSubtotal, currency)} | بالضريبة: *${formatMoney(item.lineTotalWithVat, currency)}*`,
       );
     });
   }
 
   lines.push('');
-  lines.push('*الملخص المالي:*');
-  lines.push(`• المجموع الفرعي: ${formatMoney(totals.subtotal, currency)}`);
+  lines.push('*ملخص الحسابات:*');
+  lines.push(
+    `• المجموع بدون الضريبة: ${formatMoney(totals.subtotal, currency)}`,
+  );
 
   if (totals.discountAmount > 0) {
     const discountLabel =
       doc.discountType === 'percent'
         ? `الخصم (${formatNumber(Math.min(100, doc.discountValue), 0, 2)}%)`
         : 'الخصم';
-    lines.push(`• ${discountLabel}: - ${formatMoney(totals.discountAmount, currency)}`);
+    lines.push(
+      `• ${discountLabel}: - ${formatMoney(totals.discountAmount, currency)}`,
+    );
   }
 
+  lines.push(
+    `• المجموع بعد الخصم: ${formatMoney(totals.afterDiscount, currency)}`,
+  );
+
   if (totals.shippingAmount > 0) {
-    lines.push(`• الشحن والتوصيل: ${formatMoney(totals.shippingAmount, currency)}`);
+    lines.push(
+      `• الشحن والتوصيل: ${formatMoney(totals.shippingAmount, currency)}`,
+    );
   }
 
   if (doc.vatEnabled && doc.vatRate > 0) {
     lines.push(
-      `• ضريبة القيمة المضافة (${formatNumber(doc.vatRate, 0, 2)}%): ${formatMoney(totals.vatAmount, currency)}`,
+      `• قيمة الضريبة (${formatNumber(doc.vatRate, 0, 2)}%): ${formatMoney(totals.vatAmount, currency)}`,
     );
   }
 
-  lines.push(`• *${wording.totalLabel}: ${formatMoney(totals.grandTotal, currency)}*`);
+  lines.push(
+    `• *${wording.totalLabel}: ${formatMoney(totals.grandTotal, currency)}*`,
+  );
+  lines.push(`• *المبلغ كتابةً:* ${totals.amountInWords}`);
 
   if (doc.notes.trim()) {
     lines.push('');
@@ -93,7 +127,9 @@ export function buildWhatsAppSummary(
   }
 
   if (edition === 'demo') {
-    lines.push('_(تم الإنشاء عبر نسخة المعاينة التجريبية — InvoiceQuotePro)_');
+    lines.push('_(تم الإنشاء عبر نسخة المعاينة — تطبيق الفاتورة الذكية)_');
+  } else {
+    lines.push('_(تم الإنشاء عبر نظام الفاتورة الذكية)_');
   }
 
   return lines.join('\n');
@@ -136,11 +172,9 @@ export function normalizeWhatsAppPhone(rawPhone: string): string {
   if (digits.startsWith('00')) {
     return digits.slice(2).replace(/\D/g, '');
   }
-  // Convert common local 05xxxxxxxx (Saudi) to 9665xxxxxxxx
   if (/^05\d{8}$/.test(digits)) {
     return `966${digits.slice(1)}`;
   }
-  // Convert common local 01xxxxxxxxx (Egypt) to 201xxxxxxxxx
   if (/^01[0125]\d{8}$/.test(digits)) {
     return `2${digits}`;
   }
@@ -156,7 +190,11 @@ export function buildWhatsAppDirectUrl(phone: string, message: string): string {
   return `https://wa.me/?text=${encoded}`;
 }
 
-export function downloadTextFile(filename: string, content: string, mime = 'application/json;charset=utf-8;'): void {
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mime = 'application/json;charset=utf-8;',
+): void {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');

@@ -89,5 +89,29 @@ export function formatDisplayDate(isoDate: string): string {
   if (!trimmed) return '—';
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
   if (!match) return trimmed;
-  return `${match[3]}/${match[2]}/${match[1]}`;
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+export function getCurrentTime24(now: Date = new Date()): string {
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+export function formatEnglishDateTime(isoDate: string, time24?: string): string {
+  const datePart = formatDisplayDate(isoDate);
+  const trimmedTime = (time24 ?? '').trim();
+  if (!trimmedTime) return datePart;
+
+  const match = /^(\d{1,2}):(\d{2})/.exec(trimmedTime);
+  if (!match) return `${datePart} | ${trimmedTime}`;
+
+  const hour24 = Number(match[1]);
+  const minute = match[2];
+  if (!Number.isFinite(hour24) || hour24 < 0 || hour24 > 23) {
+    return `${datePart} | ${trimmedTime}`;
+  }
+  const period = hour24 >= 12 ? 'PM' : 'AM';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${datePart} | ${String(hour12).padStart(2, '0')}:${minute} ${period}`;
 }
