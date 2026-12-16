@@ -4,3 +4,15 @@ dist
 InvoiceQuotePro_Publish/
 .DS_Store
 Thumbs.db
+# Security & Build Hygiene
+*.keystore
+*.jks
+*.p12
+*.pem
+signing-info.txt
+.env
+.env.*
+!.env.example
+*.aab
+*.apk
+build/

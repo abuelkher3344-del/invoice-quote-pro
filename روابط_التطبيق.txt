@@ -1,0 +1,9 @@
+﻿لينك الموبايل: https://abuelkher3344-del.github.io/invoice-quote-pro/ (ويب متجاوب للموبايل — لا يوجد ملف AAB)
+لينك الكمبيوتر: https://abuelkher3344-del.github.io/invoice-quote-pro/ (ويعمل أوفلاين عبر النشر النهائي والـ AAB\index.html وحزمة InvoiceQuotePro_Sale_Package.zip)
+لينك التجربة: https://abuelkher3344-del.github.io/invoice-quote-pro/demo.html
+
+================================================================================
+بيانات إضافية — InvoiceQuotePro
+================================================================================
+- مستودع GitHub: https://github.com/abuelkher3344-del/invoice-quote-pro
+- دليل النشر المحلي: النشر النهائي والـ AAB\README_DEPLOY.txt
